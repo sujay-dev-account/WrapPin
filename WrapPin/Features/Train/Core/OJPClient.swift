@@ -69,7 +69,11 @@ actor PublicTransitClient {
             URLQueryItem(name: "to", value: to.id),
             URLQueryItem(name: "date", value: date),
             URLQueryItem(name: "time", value: time),
-            URLQueryItem(name: "limit", value: "6")
+            URLQueryItem(name: "limit", value: "6"),
+            // The public API can return the actual section geometry. Without
+            // this flag every connection needs a slow, best-effort map lookup
+            // before playback and often appears to be stuck.
+            URLQueryItem(name: "geometry", value: "1")
         ]
         let payload: ConnectionsResponse = try await get(c.url!)
         return payload.connections.enumerated().compactMap { index, item in
@@ -87,14 +91,14 @@ actor PublicTransitClient {
             guard !legs.isEmpty else { return nil }
             let stops = Self.normalizeTimeline(Self.mergeStops(legs.flatMap(\.stops)))
             guard stops.count >= 2 else { return nil }
+            let geometry = Self.sectionsGeometry(item.sections)
             let service = legs.map(\.serviceName).joined(separator: " → ")
             let hasForecast = stops.contains { $0.estimatedArrival != nil || $0.estimatedDeparture != nil }
-            // This endpoint supplies timetables and predictions, but no route
-            // polyline. An empty shape makes RailSimulation reject playback
-            // instead of emitting a fabricated straight-line vehicle position.
             let journey = RailJourney(id: "public-\(index)-\(from.id)-\(to.id)", serviceName: service,
-                                      stops: stops, geometry: [],
-                                      geometrySource: "Complete stop sequence from transport.opendata.ch; this API does not publish vehicle track geometry.",
+                                      stops: stops, geometry: geometry,
+                                      geometrySource: geometry.count >= 2
+                                        ? "Section geometry from transport.opendata.ch (geometry=1)."
+                                        : "The timetable returned no usable section geometry.",
                                       realtimeUpdatedAt: hasForecast ? Date() : nil, legs: legs)
             let vehicle = legs.first(where: { !$0.isWalkingTransfer })?.vehicle ?? .unknown
             return TransitConnection(id: journey.id, journey: journey, vehicle: vehicle, departure: dep, arrival: arr)
@@ -121,7 +125,8 @@ actor PublicTransitClient {
         var departureDate: Date? { PublicTransitClient.parse(departure) }; var arrivalDate: Date? { PublicTransitClient.parse(arrival) }
     }
     private struct Prognosis: Decodable { let departure: String?; let arrival: String? }
-    private struct Section: Decodable { let journey: Journey?; let walk: Walk?; let departure: Point?; let arrival: Point? }
+    private struct Section: Decodable { let journey: Journey?; let walk: Walk?; let departure: Point?; let arrival: Point?; let geometry: Geometry? }
+    private struct Geometry: Decodable { let polyline: String?; let precision: Int? }
     private struct Walk: Decodable { let duration: Int? }
     private struct Journey: Decodable {
         let name: String?; let category: String?; let number: String?; let passList: [Point]?
@@ -179,6 +184,51 @@ actor PublicTransitClient {
         if value.contains("ship") || value.contains("bat") { return .ship }
         if value.contains("cable") || value.contains("gondola") { return .cableway }
         return value.isEmpty ? .unknown : .train
+    }
+
+    private static func sectionsGeometry(_ sections: [Section]) -> [RailCoordinate] {
+        var result: [RailCoordinate] = []
+        for section in sections {
+            guard let encoded = section.geometry?.polyline,
+                  let precision = section.geometry?.precision,
+                  let points = decodePolyline(encoded, precision: precision), points.count >= 2 else { continue }
+            if let last = result.last, last.distance(to: points[0]) < 1 {
+                result.append(contentsOf: points.dropFirst())
+            } else {
+                result.append(contentsOf: points)
+            }
+        }
+        return result
+    }
+
+    /// Google encoded polyline, as used by transport.opendata.ch geometry.
+    private static func decodePolyline(_ value: String, precision: Int) -> [RailCoordinate]? {
+        guard precision >= 0, precision <= 8 else { return nil }
+        let bytes = Array(value.utf8)
+        var index = 0, latitude = 0, longitude = 0
+        let factor = pow(10.0, Double(precision))
+        var result: [RailCoordinate] = []
+        func next() -> Int? {
+            var shift = 0, number = 0
+            while index < bytes.count {
+                let chunk = Int(bytes[index]) - 63; index += 1
+                guard chunk >= 0 else { return nil }
+                number |= (chunk & 0x1f) << shift; shift += 5
+                if chunk < 0x20 {
+                    return (number & 1) != 0 ? ~(number >> 1) : (number >> 1)
+                }
+                guard shift <= 30 else { return nil }
+            }
+            return nil
+        }
+        while index < bytes.count {
+            guard let dLat = next(), let dLon = next() else { return nil }
+            latitude += dLat; longitude += dLon
+            let point = RailCoordinate(latitude: Double(latitude) / factor, longitude: Double(longitude) / factor)
+            guard point.isValid else { return nil }
+            result.append(point)
+        }
+        return result
     }
     private static func format(_ date: Date, pattern: String) -> String {
         let formatter = DateFormatter()

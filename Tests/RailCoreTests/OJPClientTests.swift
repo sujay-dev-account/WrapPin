@@ -14,6 +14,7 @@ final class OJPClientTests: XCTestCase {
             let values = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
             XCTAssertEqual(values["date"], "2026-11-01")
             XCTAssertEqual(values["time"], "12:00")
+            XCTAssertEqual(values["geometry"], "1")
             XCTAssertNil(values["date"]?.firstIndex(of: "T"))
             let body = """
             {"connections":[{
