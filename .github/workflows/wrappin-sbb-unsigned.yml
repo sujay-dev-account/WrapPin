@@ -16,6 +16,9 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Run ÖV core and parser tests
+        run: swift test --configuration release
+
       - name: Build unsigned iOS archive
         run: |
           set -euo pipefail
