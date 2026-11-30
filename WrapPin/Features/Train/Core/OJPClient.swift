@@ -75,7 +75,16 @@ actor PublicTransitClient {
             // before playback and often appears to be stuck.
             URLQueryItem(name: "geometry", value: "1")
         ]
-        let payload: ConnectionsResponse = try await get(c.url!)
+        let payload: ConnectionsResponse
+        do {
+            payload = try await get(c.url!)
+        } catch OJPError.http(let status) where status == 502 || status == 503 {
+            // Some upstream timetable shards fail while building geometry for
+            // a particular journey. Keep search usable and let the resolver
+            // handle the optional route shape later.
+            c.queryItems = c.queryItems?.filter { $0.name != "geometry" }
+            payload = try await get(c.url!)
+        }
         return payload.connections.enumerated().compactMap { index, item in
             guard let dep = item.from.departureDate, let arr = item.to.arrivalDate else { return nil }
             let legs = item.sections.enumerated().compactMap { sectionIndex, section -> TransitLeg? in
