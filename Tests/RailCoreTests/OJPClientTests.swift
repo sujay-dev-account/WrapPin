@@ -42,7 +42,8 @@ final class OJPClientTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = tz
         let departure = try XCTUnwrap(calendar.date(from: DateComponents(timeZone: tz, year: 2026, month: 11, day: 1, hour: 12, minute: 0)))
         let stop = TransitStop(id: "8507000", name: "Bern", coordinate: RailCoordinate(latitude: 46.948831, longitude: 7.439129))
-        let connection = try XCTUnwrap(try await client.connections(from: stop, to: stop, departure: departure).first)
+        let connections = try await client.connections(from: stop, to: stop, departure: departure)
+        let connection = try XCTUnwrap(connections.first)
         XCTAssertEqual(connection.journey.legs.map(\.vehicle), [.train, .bus, .unknown])
         XCTAssertTrue(connection.journey.legs[2].isWalkingTransfer)
         XCTAssertEqual(connection.journey.stops.map(\.name), ["Bern", "Olten", "Zürich HB", "Zürich, Bahnhofstrasse"])
