@@ -3,9 +3,17 @@ name: WrapPin SBB unsigned IPA
 on:
   workflow_dispatch:
   push:
-    branches: [codex/sbb-train-mvp]
+    branches: [codex/sbb-train-mvp, repair/sbb-20261130]
 
 jobs:
+  transit-tests:
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --configuration release
+
   build:
     # Current Apple-silicon image with the requested Xcode toolchain. It avoids
     # the legacy Intel macOS 13 queue while still producing an arm64 iOS archive.
