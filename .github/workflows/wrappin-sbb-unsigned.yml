@@ -3,7 +3,9 @@ name: WrapPin SBB unsigned IPA
 on:
   workflow_dispatch:
   push:
-    branches: [codex/sbb-train-mvp]
+    branches:
+      - codex/sbb-train-mvp
+      - codex/sbb-repair-2026-12-07
 
 jobs:
   build:
