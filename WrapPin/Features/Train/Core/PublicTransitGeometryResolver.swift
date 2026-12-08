@@ -136,7 +136,12 @@ actor PublicTransitGeometryResolver {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data("data=\(query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query)".utf8)
-        let (data, response) = try await session.data(for: request)
+        var (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, [502, 503, 504].contains(http.statusCode) {
+            try Task.checkCancellation()
+            request.url = URL(string: "https://overpass.private.coffee/api/interpreter")!
+            (data, response) = try await session.data(for: request)
+        }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw OJPError.http((response as? HTTPURLResponse)?.statusCode ?? 0) }
         let payload = try JSONDecoder().decode(OverpassResponse.self, from: data)
         var points: [Int64: RailCoordinate] = [:]
